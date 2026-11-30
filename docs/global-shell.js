@@ -29,6 +29,9 @@
   function applyTheme(dark){
     document.documentElement.classList.toggle("lagale-dark", dark);
     document.documentElement.classList.toggle("dark", dark);
+    if(document.body){
+      document.body.classList.toggle("dark-mode", dark);
+    }
     if(themeBtn){
       themeBtn.textContent = dark ? "☀️" : "🌙";
       themeBtn.setAttribute("aria-label", dark ? "Switch to light mode" : "Switch to dark mode");
@@ -39,7 +42,7 @@
     var saved = localStorage.getItem("lagale-theme");
     if(saved === "dark") applyTheme(true);
     else if(saved === "light") applyTheme(false);
-    else if(document.documentElement.classList.contains("dark")) applyTheme(true);
+    else if(document.documentElement.classList.contains("dark") || (document.body && document.body.classList.contains("dark-mode"))) applyTheme(true);
   } catch(e){}
   if(themeBtn){
     themeBtn.addEventListener("click", function(){
