@@ -2,8 +2,22 @@
 (function(){
   "use strict";
   var footer = document.getElementById("lagale-global-footer");
-  if(footer && footer.parentElement && footer.parentElement !== document.body){
-    document.body.appendChild(footer);
+  if(footer){
+    if(footer.parentElement && footer.parentElement !== document.body){
+      document.body.appendChild(footer);
+    }
+    var footerInner = footer.querySelector(".lagale-global-footer-inner") || footer;
+    var footerCopy = footer.querySelector(".lagale-global-footer-copy");
+    if(!footer.querySelector(".lagale-global-footer-tagline")){
+      var tag = document.createElement("p");
+      tag.className = "lagale-global-footer-tagline";
+      tag.textContent = "Quiz Lagale — तैयारी का स्मार्ट साथी।";
+      if(footerCopy && footerCopy.parentNode){
+        footerCopy.parentNode.insertBefore(tag, footerCopy);
+      } else {
+        footerInner.appendChild(tag);
+      }
+    }
   }
 
   var path = (window.location.pathname || "/").replace(/\/+/g, "/");
