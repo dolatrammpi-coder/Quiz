@@ -1,6 +1,11 @@
 /* LAGALE GLOBAL SHELL — active nav, menu drawer, theme toggle, language switch, notes practice-mode fallback */
 (function(){
   "use strict";
+  var footer = document.getElementById("lagale-global-footer");
+  if(footer && footer.parentElement && footer.parentElement !== document.body){
+    document.body.appendChild(footer);
+  }
+
   var path = (window.location.pathname || "/").replace(/\/+/g, "/");
   var navKey = (path === "/" || path === "/index.html") ? "home" :
     (path.indexOf("/test-series/") === 0 ? "tests" :
