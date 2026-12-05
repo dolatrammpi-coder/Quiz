@@ -52,6 +52,7 @@ html.dark,html.lagale-dark{
   --remove-text:#fda4af;
   --header:rgba(15,23,42,.94);
 }
+html,body{max-width:100%;overflow-x:clip}
 body{margin:0;background:var(--bg);color:var(--text);font-family:Arial,"Noto Sans Devanagari",sans-serif;line-height:1.55}
 a{color:inherit;text-decoration:none}
 .wrap{width:min(1000px,94%);margin:auto}
@@ -59,7 +60,7 @@ a{color:inherit;text-decoration:none}
 .hero h1{font-size:clamp(25px,4vw,34px);margin:0 0 5px}
 .hero p{margin:0;color:var(--muted)}
 .stats{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px;margin:15px 0}
-.stat{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:13px}
+.stat{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:13px;min-width:0}
 .stat b{display:block;font-size:23px;color:var(--blue)}
 .stat span{font-size:12px;color:var(--muted)}
 .tools{display:grid;grid-template-columns:minmax(0,1fr) minmax(140px,220px);gap:10px;margin:14px 0}
@@ -71,11 +72,12 @@ a{color:inherit;text-decoration:none}
 .filter.lang-switch{margin-left:auto}
 .notice{padding:12px 14px;border:1px solid var(--line);border-radius:12px;background:var(--card);color:var(--muted);font-size:13px;margin:12px 0}
 .list{display:grid;gap:12px;margin:12px 0 30px}
-.item{background:var(--card);border:1px solid var(--line);border-radius:15px;padding:15px;box-shadow:0 3px 12px rgba(15,23,42,.035)}
+.item{background:var(--card);border:1px solid var(--line);border-radius:15px;padding:15px;box-shadow:0 3px 12px rgba(15,23,42,.035);min-width:0}
 .item-top{display:flex;align-items:flex-start;justify-content:space-between;gap:12px}
 .subject{display:inline-block;color:var(--pill-text);background:var(--pill-bg);border-radius:999px;padding:4px 9px;font-size:11px;font-weight:800;margin-bottom:8px}
 .qtitle{font-size:17px;font-weight:850;line-height:1.55;overflow-wrap:anywhere;white-space:pre-line}
 .source{display:block;color:var(--blue);font-size:12px;overflow-wrap:anywhere;margin-top:5px}
+.source-muted{display:block;color:var(--muted);font-size:12px;margin-top:5px}
 .heart{color:var(--red);font-size:21px;line-height:1;flex-shrink:0}
 .options{display:grid;gap:7px;margin:12px 0}
 .option{padding:9px 11px;border:1px solid var(--line);border-radius:10px;background:var(--soft-bg);color:var(--text);font-size:14px}
@@ -83,7 +85,7 @@ a{color:inherit;text-decoration:none}
 .answer{display:none;margin-top:10px;padding:12px;border-radius:11px;background:var(--green-bg);border:1px solid var(--green-border);color:var(--text)}
 .answer.open{display:block}
 .answer-title{font-weight:850;color:var(--green-text)}
-.explanation{margin:6px 0 0;font-size:14px;white-space:pre-wrap}
+.explanation{margin:6px 0 0;font-size:14px;white-space:pre-wrap;overflow-wrap:anywhere}
 .source-credit{margin:8px 0 0;font-size:12px;color:var(--muted);font-weight:700}
 .actions{display:flex;gap:8px;flex-wrap:wrap;margin-top:12px}
 .action{border:1px solid var(--line);border-radius:9px;padding:8px 11px;background:var(--card);color:var(--text);font:inherit;font-size:12px;font-weight:800;cursor:pointer}
@@ -182,9 +184,11 @@ a{color:inherit;text-decoration:none}
 'use strict';
 const PREFIX='quiz_favorites_v1:';
 const STARRED_NOTES_KEY='notes.starred.v1';
+const STARRED_META_KEY='notes.starred.meta.v1';
 const $=id=>document.getElementById(id);
 const state={items:[],facts:[],mode:'questions',lang:'hi',query:'',subject:''};
 const norm=s=>(s==null?'':String(s)).normalize('NFC').toLocaleLowerCase('hi').replace(/[\u200b\ufeff]/g,'').replace(/\s+/g,' ').trim();
+let searchIndexPromise=null;
 
 // Sync legacy homepage theme preference if global-shell theme is not yet set
 try{
@@ -196,8 +200,17 @@ try{
 function safeJSON(text,fallback){try{return JSON.parse(text)}catch(e){return fallback}}
 function esc(s){return String(s==null?'':s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]))}
 
+function loadStarredMeta(){
+  const raw=safeJSON(localStorage.getItem(STARRED_META_KEY),'{}');
+  const parsed=typeof raw==='string'?safeJSON(raw,{}):raw;
+  return (parsed && typeof parsed==='object' && !Array.isArray(parsed))?parsed:{};
+}
+function saveStarredMeta(meta){
+  try{localStorage.setItem(STARRED_META_KEY,JSON.stringify(meta));}catch(e){}
+}
+
 function pathTitle(path){
-  let parts=path.split('/').filter(Boolean);
+  let parts=String(path||'').split('/').filter(Boolean);
   if(parts.at(-1)==='index.html')parts.pop();
   if(parts.length&&parts.at(-1)==='index.html')parts.pop();
   return (parts.length?parts.at(-1):'Quiz').replace(/[-_]+/g,' ').replace(/\b\w/g,c=>c.toUpperCase());
@@ -220,10 +233,18 @@ function prettySubject(path){
     'science':'Science',
     'uttar-pradesh-gk':'Uttar Pradesh GK',
     'uttarakhand-gk':'Uttarakhand GK',
-    'test-series':'Test Series'
+    'test-series':'Test Series',
+    'lakshya-revision':'Lakshya Revision'
   };
-  const top=path.split('/').filter(Boolean)[0]||'Quiz';
-  return map[top]||pathTitle('/'+top+'/');
+  const parts=String(path||'').split('/').filter(Boolean);
+  if(!parts.length)return 'Quiz';
+  let key=parts[0];
+  if(key==='en' && parts[1])key=parts[1];
+  if(key==='subject-wise-notes'){
+    const idx=parts.indexOf('subject-wise-notes');
+    key=parts[idx+1]||'Starred Notes';
+  }
+  return map[key]||pathTitle('/'+key+'/');
 }
 
 function isBilingualObj(val){
@@ -281,6 +302,7 @@ function allLocalFavorites(){
 
 function allSavedFacts(){
   const known=new Set(['lagale_favourite_facts_v1','lagale_favorite_facts_v1','quiz_favourite_facts_v1','quiz_favorite_facts_v1','quiz_facts_favorites_v1']);
+  const metaMap=loadStarredMeta();
   const out=[];
   try{
     for(let i=0;i<localStorage.length;i++){
@@ -290,17 +312,20 @@ function allSavedFacts(){
         const notes=safeJSON(localStorage.getItem(key),[]);
         if(Array.isArray(notes)){
           notes.forEach((entry,index)=>{
-            const text=typeof entry==='string'?entry.trim():String(entry&& (entry.text||entry.question||entry.q)||'').trim();
+            const text=typeof entry==='string'?entry.trim():String(entry&&(entry.text||entry.question||entry.q)||'').trim();
             if(!text)return;
+            const meta=metaMap[text];
+            const hasUrl=!!(meta && meta.url && meta.url!=='/subject-wise-notes/' && meta.url!=='/subject-wise-notes/index.html');
             out.push({
               text,
-              title:'Starred Note (One-Liner)',
-              explanation:'',
-              url:'/subject-wise-notes/',
-              subject:'Starred Notes',
+              title:hasUrl?(meta.title||pathTitle(meta.url)):'Starred Note (One-Liner)',
+              explanation:meta&&meta.answer?String(meta.answer):'',
+              url:hasUrl?String(meta.url):'',
+              subject:hasUrl?prettySubject(meta.url):'Starred Notes',
               storageKey:key,
               originIndex:index,
-              rawValue:entry
+              noteKey:text,
+              needsLookup:!hasUrl
             });
           });
         }
@@ -320,12 +345,121 @@ function allSavedFacts(){
           subject:String(item.subject||'Saved Fact'),
           storageKey:key,
           originIndex:index,
-          rawValue:f
+          needsLookup:false
         });
       });
     }
   }catch(e){}
   return out.filter(x=>x.text);
+}
+
+async function loadSearchIndex(){
+  if(!searchIndexPromise){
+    searchIndexPromise=fetch('/search-index.json.gz',{cache:'default'}).then(async r=>{
+      if(!r.ok)throw Error('index');
+      const buf=await r.arrayBuffer();
+      if(!('DecompressionStream' in window))throw Error('gzip');
+      const stream=new Blob([buf]).stream().pipeThrough(new DecompressionStream('gzip'));
+      const d=JSON.parse(await new Response(stream).text());
+      if(!Array.isArray(d.docs)||!d.terms)throw Error('format');
+      return d;
+    }).catch(e=>{searchIndexPromise=null;throw e;});
+  }
+  return searchIndexPromise;
+}
+
+function extractNoteRowFromHtml(html,targetText){
+  const target=norm(targetText);
+  if(!target)return null;
+  const doc=new DOMParser().parseFromString(html,'text/html');
+  const h1=doc.querySelector('main h1, .hero h1, h1');
+  const pageTitle=(h1&&h1.textContent.trim())||(doc.title||'').replace(/\s*[|\-–—]\s*Lagale.*$/i,'').trim();
+  const rows=doc.querySelectorAll('.qa-row');
+  for(const row of rows){
+    const qEl=row.querySelector('.qa-q');
+    if(!qEl)continue;
+    const qClone=qEl.cloneNode(true);
+    qClone.querySelectorAll('.star-btn').forEach(b=>b.remove());
+    const qStr=norm(qClone.textContent.trim().slice(0,160));
+    if(qStr===target || qStr.includes(target) || target.includes(qStr)){
+      let ans='';
+      const aEl=row.querySelector('.qa-a');
+      if(aEl){
+        const aClone=aEl.cloneNode(true);
+        aClone.querySelectorAll('.cover').forEach(c=>c.remove());
+        ans=aClone.textContent.replace(/\s+/g,' ').trim();
+      }
+      return { title:pageTitle, answer:ans };
+    }
+  }
+  if(norm(doc.body?doc.body.textContent:'').includes(target)){
+    return { title:pageTitle, answer:'' };
+  }
+  return null;
+}
+
+async function resolveLegacyStarredNotes(){
+  const pending=state.facts.filter(f=>f.needsLookup && f.storageKey===STARRED_NOTES_KEY);
+  if(!pending.length)return;
+  let data;
+  try{data=await loadSearchIndex();}catch(e){
+    pending.forEach(f=>{f.needsLookup=false;});
+    render();
+    return;
+  }
+  const meta=loadStarredMeta();
+  let metaChanged=false;
+
+  for(const fact of pending){
+    const tokens=[...new Set(norm(fact.text).split(/[^\p{L}\p{M}\p{N}]+/u).filter(t=>t.length>=2))].slice(0,10);
+    if(!tokens.length){fact.needsLookup=false;continue;}
+    const scores=new Map();
+    tokens.forEach(t=>{
+      const entries=data.terms[t];
+      if(!Array.isArray(entries))return;
+      entries.forEach(entry=>{
+        const id=Array.isArray(entry)?entry[0]:entry;
+        const doc=data.docs[id];
+        if(!doc||!doc.url)return;
+        const isNote=doc.url.includes('/subject-wise-notes/')||doc.url.includes('/lakshya-revision/');
+        scores.set(id,(scores.get(id)||0)+(isNote?5:1));
+      });
+    });
+    const candidates=[...scores.entries()]
+      .sort((a,b)=>b[1]-a[1])
+      .slice(0,5)
+      .map(([id])=>data.docs[id])
+      .filter(d=>d&&d.url);
+
+    let matched=null;
+    for(const cand of candidates){
+      const html=await fetchPage(cand.url);
+      if(!html)continue;
+      const found=extractNoteRowFromHtml(html,fact.text);
+      if(found){
+        matched={
+          url:cand.url,
+          title:found.title||cand.title||pathTitle(cand.url),
+          answer:found.answer||''
+        };
+        break;
+      }
+    }
+    fact.needsLookup=false;
+    if(matched){
+      fact.url=matched.url;
+      fact.title=matched.title;
+      fact.subject=prettySubject(matched.url);
+      if(matched.answer)fact.explanation=matched.answer;
+      meta[fact.noteKey]=matched;
+      metaChanged=true;
+    }
+  }
+
+  if(metaChanged)saveStarredMeta(meta);
+  const allSubjects=updateSubjectFilter([...state.items.map(x=>x.subject),...state.facts.map(x=>x.subject)]);
+  $('subjectCount').textContent=String(allSubjects.length);
+  render();
 }
 
 function parseLiteralSnippet(snippet){
@@ -461,6 +595,7 @@ async function loadSavedQuestions(){
       $('status').textContent='इस browser में अभी कोई Favourite प्रश्न या Starred Note सेव नहीं है। किसी Quiz में ❤️ या Notes में ☆ दबाकर सेव करें।';
     }
     render();
+    resolveLegacyStarredNotes();
     return;
   }
 
@@ -533,6 +668,7 @@ async function loadSavedQuestions(){
   updateLangButton();
   $('status').textContent=items.length+' Favourite प्रश्न'+(state.facts.length?' व '+state.facts.length+' Starred Facts':'')+' मिले · प्रश्नों का विवरण स्थानीय पेजों से पढ़ा गया।';
   render();
+  resolveLegacyStarredNotes();
 }
 
 function render(){
@@ -554,9 +690,29 @@ function render(){
     facts.forEach((item,index)=>{
       const card=document.createElement('article');
       card.className='item';
-      card.innerHTML='<div class="item-top"><div><span class="subject">'+esc(item.subject)+'</span><div class="qtitle">'+esc(item.title)+'</div></div><span class="heart" aria-label="Starred">★</span></div><p class="explanation">'+esc(item.text)+'</p>'+(item.explanation?'<div class="answer open"><div class="answer-title">व्याख्या / नोट</div><p class="explanation">'+esc(item.explanation)+'</p></div>':'')+(item.url?'<a class="source" href="'+esc(item.url)+'">मूल पेज खोलें ↗</a>':'')+'<div class="actions"><button type="button" class="action remove" data-remove-fact="'+index+'">Fact हटाएँ</button></div>';
+      const sourceLink=item.url
+        ? '<a class="source" href="'+esc(item.url)+'">मूल पेज खोलें ↗</a>'
+        : (item.needsLookup ? '<span class="source-muted">मूल पेज खोजा जा रहा है…</span>' : '');
+      const answerBlock=item.explanation
+        ? '<div class="answer" id="fact-answer-'+index+'"><div class="answer-title">उत्तर / नोट</div><p class="explanation">'+esc(item.explanation)+'</p></div>'
+        : '';
+      const revealBtn=item.explanation
+        ? '<button type="button" class="action primary" data-reveal-fact="'+index+'">उत्तर देखें</button>'
+        : '';
+      card.innerHTML=
+        '<div class="item-top"><div><span class="subject">'+esc(item.subject)+'</span><div class="qtitle">'+esc(item.title)+'</div></div><span class="heart" aria-label="Starred">★</span></div>'+
+        '<p class="explanation">'+esc(item.text)+'</p>'+
+        answerBlock+
+        sourceLink+
+        '<div class="actions">'+revealBtn+(item.url?'<a class="action" href="'+esc(item.url)+'">मूल पेज खोलें</a>':'')+'<button type="button" class="action remove" data-remove-fact="'+index+'">Fact हटाएँ</button></div>';
       host.appendChild(card);
     });
+    host.querySelectorAll('[data-reveal-fact]').forEach(b=>b.addEventListener('click',()=>{
+      const box=$('fact-answer-'+b.dataset.revealFact);
+      if(!box)return;
+      box.classList.toggle('open');
+      b.textContent=box.classList.contains('open')?'उत्तर छिपाएँ':'उत्तर देखें';
+    }));
     host.querySelectorAll('[data-remove-fact]').forEach(b=>b.addEventListener('click',()=>{
       const item=facts[Number(b.dataset.removeFact)];
       const arr=safeJSON(localStorage.getItem(item.storageKey),[]);
@@ -566,6 +722,10 @@ function render(){
         }
         if(arr.length)localStorage.setItem(item.storageKey,JSON.stringify(arr));
         else localStorage.removeItem(item.storageKey);
+      }
+      if(item.storageKey===STARRED_NOTES_KEY && item.noteKey){
+        const meta=loadStarredMeta();
+        if(meta[item.noteKey]){delete meta[item.noteKey];saveStarredMeta(meta);}
       }
       loadSavedQuestions();
     }));
