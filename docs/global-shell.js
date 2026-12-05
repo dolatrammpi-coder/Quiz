@@ -1,4 +1,4 @@
-/* LAGALE GLOBAL SHELL — active nav, menu drawer, theme toggle, language switch, notes practice-mode fallback */
+/* LAGALE GLOBAL SHELL — active nav, menu drawer, theme toggle, language switch, notes practice-mode fallback, starred notes metadata */
 (function(){
   "use strict";
   var footer = document.getElementById("lagale-global-footer");
@@ -22,10 +22,11 @@
 
   var path = (window.location.pathname || "/").replace(/\/+/g, "/");
   var navKey = (path === "/" || path === "/index.html") ? "home" :
+    (path.indexOf("/my-revision/") === 0 ? "" :
     (path.indexOf("/test-series/") === 0 ? "tests" :
-    (path.indexOf("/subject-wise-notes/") !== -1 || path.indexOf("/lakshya-revision/") === 0 ? "notes" : "quiz"));
+    (path.indexOf("/subject-wise-notes/") !== -1 || path.indexOf("/lakshya-revision/") === 0 ? "notes" : "quiz")));
   document.querySelectorAll("#lagale-global-header [data-nav]").forEach(function(a){
-    if(a.getAttribute("data-nav") === navKey) a.setAttribute("aria-current", "page");
+    if(navKey && a.getAttribute("data-nav") === navKey) a.setAttribute("aria-current", "page");
     else a.removeAttribute("aria-current");
   });
 
@@ -441,5 +442,97 @@
     buildQuickJump();
     injectShuffleControls();
     setMode(practiceMode);
+  })();
+
+  /* =====================================================================
+     STARRED NOTES METADATA SYNC (for /my-revision/)
+     Records exact page URL, title, and answer for starred one-liners in
+     notes.starred.meta.v1 across both recovered and legacy notes pages.
+     ===================================================================== */
+  (function initStarredMetaSync(){
+    var content = document.getElementById("dynamic-content-area");
+    if(!content) return;
+    var STORAGE_KEY = "notes.starred.v1";
+    var META_KEY = "notes.starred.meta.v1";
+
+    function loadStarredList(){
+      try {
+        var parsed = JSON.parse(localStorage.getItem(STORAGE_KEY) || "[]");
+        return Array.isArray(parsed) ? parsed : [];
+      } catch(e){ return []; }
+    }
+    function loadMeta(){
+      try {
+        var parsed = JSON.parse(localStorage.getItem(META_KEY) || "{}");
+        return (parsed && typeof parsed === "object" && !Array.isArray(parsed)) ? parsed : {};
+      } catch(e){ return {}; }
+    }
+    function saveMeta(meta){
+      try { localStorage.setItem(META_KEY, JSON.stringify(meta)); } catch(e){}
+    }
+    function getRowKey(row){
+      var q = row.querySelector(".qa-q");
+      if(!q) return "";
+      var clone = q.cloneNode(true);
+      clone.querySelectorAll(".star-btn").forEach(function(b){ b.remove(); });
+      return clone.textContent.trim().slice(0, 160);
+    }
+    function getRowAnswer(row){
+      var a = row.querySelector(".qa-a");
+      if(!a) return "";
+      var clone = a.cloneNode(true);
+      clone.querySelectorAll(".cover").forEach(function(el){ el.remove(); });
+      return clone.textContent.replace(/\s+/g, " ").trim();
+    }
+    function getPageTitle(){
+      var h1 = document.querySelector("main h1, .hero h1, h1");
+      if(h1 && h1.textContent.trim()) return h1.textContent.trim();
+      return (document.title || "").replace(/\s*[|\-–—]\s*Lagale.*$/i, "").trim() || "Starred Note";
+    }
+
+    function syncSingleRow(row){
+      var key = getRowKey(row);
+      if(!key) return;
+      var starred = new Set(loadStarredList());
+      var meta = loadMeta();
+      if(starred.has(key)){
+        meta[key] = {
+          url: window.location.pathname || "/",
+          title: getPageTitle(),
+          answer: getRowAnswer(row)
+        };
+      } else {
+        delete meta[key];
+      }
+      saveMeta(meta);
+    }
+
+    content.addEventListener("click", function(e){
+      var star = e.target.closest(".star-btn");
+      if(!star) return;
+      var row = star.closest(".qa-row");
+      if(!row) return;
+      setTimeout(function(){ syncSingleRow(row); }, 0);
+    });
+
+    setTimeout(function(){
+      var starred = new Set(loadStarredList());
+      if(!starred.size) return;
+      var meta = loadMeta();
+      var changed = false;
+      var title = getPageTitle();
+      var url = window.location.pathname || "/";
+      content.querySelectorAll(".qa-row").forEach(function(row){
+        var key = getRowKey(row);
+        if(!key || !starred.has(key)) return;
+        var ans = getRowAnswer(row);
+        var cur = meta[key];
+        if(!cur || cur.url !== url || cur.title !== title || (!cur.answer && ans)){
+          meta[key] = { url: url, title: title, answer: ans };
+          changed = true;
+        }
+      });
+      if(changed) saveMeta(meta);
+    }, 50);
   })();
 })();
