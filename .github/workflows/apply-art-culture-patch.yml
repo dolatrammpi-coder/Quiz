@@ -1,0 +1,89 @@
+name: Apply Art & Culture Quiz Patches
+
+on:
+  workflow_dispatch:
+
+jobs:
+  apply-patches:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Set up Python & Node
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      - name: Apply patches and verify JS syntax
+        run: |
+          python3 - << 'EOF'
+          import glob, json, os, re, subprocess
+
+          patch_files = sorted(glob.glob('tools/art_culture_patches/*.json'))
+          if not patch_files:
+              print("No patch files found.")
+              raise SystemExit(0)
+
+          for pf in patch_files:
+              slug = os.path.splitext(os.path.basename(pf))[0]
+              html_path = f'docs/art-culture/{slug}/index.html'
+              assert os.path.exists(html_path), f"Missing {html_path}"
+
+              with open(pf, 'r', encoding='utf-8') as f:
+                  patch_data = json.load(f)
+
+              with open(html_path, 'r', encoding='utf-8') as f:
+                  html = f.read()
+
+              m = re.search(r'(const allQuestionsData\s*=\s*)(\[[\s\S]*?\])(\s*;)', html)
+              assert m, f"allQuestionsData not found in {html_path}"
+              orig_qs = json.loads(m.group(2))
+              assert len(orig_qs) == len(patch_data), f"Length mismatch for {slug}"
+
+              by_id = {x['id']: x for x in patch_data}
+              for idx, q in enumerate(orig_qs, 1):
+                  p = by_id[idx]
+                  q['options'] = p['options']
+                  q['correct'] = p['correct']
+                  if 'explanation' in p and p['explanation']:
+                      q['explanation'] = p['explanation']
+                  if 'explanation_replace' in p:
+                      old_s, new_s = p['explanation_replace']
+                      q['explanation'] = q['explanation'].replace(old_s, new_s)
+
+              new_arr = json.dumps(orig_qs, ensure_ascii=False, indent=2)
+              new_html = html[:m.start(2)] + new_arr + html[m.end(2):]
+
+              # Validate all inline scripts with node --check
+              for si, sm in enumerate(re.finditer(r'<script([^>]*)>([\s\S]*?)</script>', new_html)):
+                  attrs, body = sm.group(1), sm.group(2)
+                  if 'src=' in attrs:
+                      continue
+                  if 'application/ld+json' in attrs:
+                      json.loads(body)
+                      continue
+                  tmp_js = f'/tmp/check_{slug}_{si}.js'
+                  with open(tmp_js, 'w', encoding='utf-8') as tf:
+                      tf.write(body)
+                  res = subprocess.run(['node', '--check', tmp_js], capture_output=True, text=True)
+                  assert res.returncode == 0, f"node --check failed for {slug} script {si}: {res.stderr}"
+
+              with open(html_path, 'w', encoding='utf-8') as f:
+                  f.write(new_html)
+              os.remove(pf)
+              print(f"Applied and verified patch for {slug}")
+          EOF
+
+      - name: Commit and Push Updated Quiz Pages
+        run: |
+          git config --global user.name "github-actions[bot]"
+          git config --global user.email "github-actions[bot]@users.noreply.github.com"
+          git add docs/art-culture/ tools/art_culture_patches/
+          git commit -m "Art & Culture: balance options, verify facts & keys" || echo "No changes to commit"
+          git push
