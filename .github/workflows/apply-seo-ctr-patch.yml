@@ -1,0 +1,139 @@
+name: Apply High-CTR SEO Patches
+
+on:
+  workflow_dispatch:
+
+jobs:
+  apply-seo-patches:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      - name: Apply SEO CTR patches and verify JSON-LD
+        run: |
+          python3 - << 'EOF'
+          import html as html_mod
+          import json, os, re
+
+          patch_path = 'tools/seo_ctr_patch.json'
+          if not os.path.exists(patch_path):
+              print("No SEO patch file found.")
+              raise SystemExit(0)
+
+          with open(patch_path, 'r', encoding='utf-8') as f:
+              patches = json.load(f)
+
+          deva_re = re.compile(r'[\u0900-\u097F]')
+
+          def esc_attr(s):
+              return html_mod.escape(s, quote=True)
+
+          def replace_meta(content, attr_name, attr_val, new_val):
+              val_esc = esc_attr(new_val)
+              pat1 = re.compile(
+                  rf'(<meta\s+[^>]*{attr_name}=["\']{re.escape(attr_val)}["\'][^>]*content=["\'])([^"\']*)(["\'][^>]*>)',
+                  re.I | re.S
+              )
+              pat2 = re.compile(
+                  rf'(<meta\s+[^>]*content=["\'])([^"\']*)(["\'][^>]*{attr_name}=["\']{re.escape(attr_val)}["\'][^>]*>)',
+                  re.I | re.S
+              )
+              if pat1.search(content):
+                  return pat1.sub(lambda m: m.group(1) + val_esc + m.group(3), content, count=1), True
+              if pat2.search(content):
+                  return pat2.sub(lambda m: m.group(1) + val_esc + m.group(3), content, count=1), True
+              return content, False
+
+          for p in patches:
+              fp = p['path']
+              assert os.path.exists(fp), f"Missing file: {fp}"
+              new_title = p['title']
+              new_desc = p['description']
+              is_en = p.get('is_en', '/en/' in fp)
+
+              if is_en:
+                  for field in (new_title, new_desc, p.get('schema_name', ''), p.get('schema_description', '')):
+                      assert not deva_re.search(field), f"Devanagari leaked in /en/ patch for {fp}: {field}"
+
+              with open(fp, 'r', encoding='utf-8') as f:
+                  text = f.read()
+
+              orig_len = len(text)
+
+              # 1. Replace <title>
+              title_pat = re.compile(r'(<title[^>]*>)(.*?)(</title>)', re.I | re.S)
+              m_t = title_pat.search(text)
+              assert m_t, f"<title> not found in {fp}"
+              text = title_pat.sub(lambda m: m.group(1) + html_mod.escape(new_title, quote=False) + m.group(3), text, count=1)
+
+              # 2. Replace <meta name="description">
+              text, ok_desc = replace_meta(text, 'name', 'description', new_desc)
+              assert ok_desc, f'meta description not found in {fp}'
+
+              # 3. Sync OG & Twitter tags if present
+              text, ok_og_t = replace_meta(text, 'property', 'og:title', new_title)
+              text, ok_og_d = replace_meta(text, 'property', 'og:description', new_desc)
+              text, ok_tw_t = replace_meta(text, 'name', 'twitter:title', new_title)
+              text, ok_tw_d = replace_meta(text, 'name', 'twitter:description', new_desc)
+
+              # 4. Update JSON-LD schema (id="lagale-seo-schema")
+              schema_pat = re.compile(
+                  r'(<script[^>]*id=["\']lagale-seo-schema["\'][^>]*>)([\s\S]*?)(</script>)',
+                  re.I
+              )
+              m_s = schema_pat.search(text)
+              ok_schema = False
+              if m_s:
+                  data = json.loads(m_s.group(2))
+                  def patch_node(node):
+                      if isinstance(node, dict):
+                          t = node.get('@type')
+                          if t in ('LearningResource', 'Quiz', 'Article', 'WebPage', 'Course'):
+                              if 'name' in node and p.get('schema_name'):
+                                  node['name'] = p['schema_name']
+                              if 'headline' in node and p.get('schema_name'):
+                                  node['headline'] = p['schema_name']
+                              if 'description' in node and p.get('schema_description'):
+                                  node['description'] = p['schema_description']
+                          for v in node.values():
+                              patch_node(v)
+                      elif isinstance(node, list):
+                          for item in node:
+                              patch_node(item)
+                  patch_node(data)
+                  new_schema = json.dumps(data, ensure_ascii=False, indent=2)
+                  # Double-check valid JSON
+                  json.loads(new_schema)
+                  text = text[:m_s.start(2)] + '\n' + new_schema + '\n' + text[m_s.end(2):]
+                  ok_schema = True
+
+              # Sanity check: body was untouched (len diff should be tiny)
+              assert abs(len(text) - orig_len) < 2500, f"Unexpected size delta on {fp}: {len(text) - orig_len}"
+
+              with open(fp, 'w', encoding='utf-8') as f:
+                  f.write(text)
+
+              print(f"OK {fp} | title={len(new_title)}c desc={len(new_desc)}c og=({ok_og_t},{ok_og_d}) tw=({ok_tw_t},{ok_tw_d}) schema={ok_schema}")
+
+          os.remove(patch_path)
+          print("All SEO CTR patches applied and verified!")
+          EOF
+
+      - name: Commit and Push Updated SEO Pages
+        run: |
+          git config --global user.name "github-actions[bot]"
+          git config --global user.email "github-actions[bot]@users.noreply.github.com"
+          git add docs/ tools/seo_ctr_patch.json
+          git commit -m "SEO: optimize high-CTR titles, meta descriptions & schema (Batch 1)" || echo "No changes to commit"
+          git push
