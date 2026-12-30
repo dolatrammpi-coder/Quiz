@@ -30,6 +30,15 @@
     else a.removeAttribute("aria-current");
   });
 
+  // Keep the five information and policy links in the page's language.
+  if((document.documentElement.getAttribute("lang") || "hi").toLowerCase().indexOf("en") === 0){
+    var policyPaths = ["/about/", "/contact/", "/privacy-policy/", "/disclaimer/", "/terms-and-conditions/"];
+    document.querySelectorAll("#lagale-global-drawer a[href], #lagale-global-footer a[href]").forEach(function(a){
+      var href = a.getAttribute("href");
+      if(policyPaths.indexOf(href) !== -1) a.setAttribute("href", "/en" + href);
+    });
+  }
+
   var menuBtn = document.getElementById("lagale-menu-toggle");
   var drawer = document.getElementById("lagale-global-drawer");
   if(menuBtn && drawer){
